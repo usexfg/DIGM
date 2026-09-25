@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 use tower_http::cors::{Any, CorsLayer};
 
 use crate::DigmCore;
+use crate::farcaster::{CastLookupError, SnapchainClient};
 
 #[derive(Clone)]
 pub struct ApiState {
     pub core: Arc<Mutex<DigmCore>>,
+    pub snapchain: Option<Arc<SnapchainClient>>,
 }
 
 #[derive(Serialize)]
@@ -27,7 +29,11 @@ struct BalanceResponse {
 }
 
 pub async fn start_api_server(core: Arc<Mutex<DigmCore>>, port: u16) {
-    let state = ApiState { core };
+    let snapchain = std::env::var("PARADIO_SNAPCHAIN_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+        .map(|url| Arc::new(SnapchainClient::new(url)));
+    let state = ApiState { core, snapchain };
     let cors = CorsLayer::new().allow_origin(Any).allow_methods(Any).allow_headers(Any);
 
     let app = Router::new()
@@ -69,6 +75,7 @@ pub async fn start_api_server(core: Arc<Mutex<DigmCore>>, port: u16) {
         .route("/api/digm/digm/singles-remaining", get(singles_remaining_route))
         .route("/api/digm/digm/unspent/:address", get(unspent_digm_route))
         .route("/api/digm/stations-remaining/:address", get(stations_remaining_route))
+        .route("/api/farcaster/casts/:fid/:hash", get(farcaster_cast_route))
         .layer(cors)
         .with_state(state);
 
@@ -77,6 +84,18 @@ pub async fn start_api_server(core: Arc<Mutex<DigmCore>>, port: u16) {
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
+}
+
+async fn farcaster_cast_route(
+    State(state): State<ApiState>,
+    Path((fid, hash)): Path<(u64, String)>,
+) -> Result<Json<crate::farcaster::CastReference>, StatusCode> {
+    let client = state.snapchain.ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    client.cast_by_id(fid, &hash).await.map(Json).map_err(|error| match error {
+        CastLookupError::InvalidId => StatusCode::BAD_REQUEST,
+        CastLookupError::NotFound => StatusCode::NOT_FOUND,
+        CastLookupError::Upstream => StatusCode::BAD_GATEWAY,
+    })
 }
 
 #[derive(Deserialize)]

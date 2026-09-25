@@ -24,6 +24,7 @@ impl ChunkStoreTrait for ChunkStoreBridge {
 }
 
 pub mod api_server;
+pub mod farcaster;
 
 pub struct DigmCore {
     vault: Arc<Mutex<Vault>>,

@@ -1023,6 +1023,7 @@ dependencies = [
  "futures",
  "i2p-net",
  "p2p-net",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "tokio",
